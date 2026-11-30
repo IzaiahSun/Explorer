@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Builds WinExplorer.app, signs it with the Developer ID certificate (hardened runtime),
-# notarizes and staples it, zips it, and publishes it as GitHub release v<version>.
-# The in-app updater downloads that zip.
+# packs it into a DMG (drag to Applications) that is signed, notarized and stapled, and
+# publishes the DMG plus a zip of the stapled app as GitHub release v<version>.
+# People install from the DMG; the in-app updater downloads the zip.
 #
 #   scripts/release.sh             # everything
 #   scripts/release.sh --dry-run   # build, sign and notarize, but don't publish
@@ -18,6 +19,7 @@ sign_id=${SIGN_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(D
 profile=${NOTARY_PROFILE:-explorer-notary}
 app=dist/WinExplorer.app
 zip="dist/WinExplorer-${version}-macos-${arch}.zip"
+dmg="dist/WinExplorer-${version}-macos-${arch}.dmg"
 [[ -n $sign_id ]] || { echo "No Developer ID Application certificate found" >&2; exit 1; }
 
 cargo build --release
@@ -29,19 +31,30 @@ codesign --force --deep --options runtime --timestamp \
   --entitlements scripts/entitlements.plist -s "$sign_id" "$app"
 codesign --verify --strict --deep "$app"
 
+# The DMG: the app next to a link to /Applications.
+stage=dist/dmg
+mkdir -p "$stage"
+ditto "$app" "$stage/WinExplorer.app"
+ln -s /Applications "$stage/Applications"
+hdiutil create -volname "WinExplorer ${version}" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
+rm -rf "$stage"
+codesign --force --timestamp -s "$sign_id" "$dmg"
+
+# Notarizing the DMG also covers the app inside, so both can be stapled.
 echo "Notarizing (profile $profile)…"
-ditto -c -k --keepParent "$app" dist/notarize.zip
-xcrun notarytool submit dist/notarize.zip --keychain-profile "$profile" --wait
+xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait
+xcrun stapler staple "$dmg"
 xcrun stapler staple "$app"
+spctl --assess --type open --context context:primary-signature -vv "$dmg"
 spctl --assess --type execute -vv "$app"
 
-rm -f dist/notarize.zip
 ditto -c -k --keepParent "$app" "$zip"
+echo "built $dmg"
 echo "built $zip"
 
 [[ ${1:-} == --dry-run ]] && exit 0
 if gh release view "v${version}" >/dev/null 2>&1; then
-  gh release upload "v${version}" "$zip" --clobber
+  gh release upload "v${version}" "$dmg" "$zip" --clobber
 else
-  gh release create "v${version}" "$zip" --title "WinExplorer ${version}" --generate-notes
+  gh release create "v${version}" "$dmg" "$zip" --title "WinExplorer ${version}" --generate-notes
 fi
