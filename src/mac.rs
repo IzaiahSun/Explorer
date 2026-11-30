@@ -504,6 +504,7 @@ pub fn write_bundle(app: &Path, exe: &Path) -> Result<(), String> {
 <key>NSDownloadsFolderUsageDescription</key><string>用来浏览“下载”里的文件。</string>
 <key>NSRemovableVolumesUsageDescription</key><string>用来浏览外置磁盘。</string>
 <key>NSNetworkVolumesUsageDescription</key><string>用来浏览网络共享。</string>
+<key>NSAppleEventsUsageDescription</key><string>用来连接服务器和运行你在右键菜单里设置的脚本。</string>
 </dict></plist>
 "#
     );
