@@ -650,8 +650,55 @@ fn build(page: usize) -> Retained<FlipView> {
             desc.setFrame(rect(116.0, 24.0, 300.0, 18.0));
             holder.addSubview(&desc);
             p.section("", vec![full_row(into_view(holder), 136.0)]);
+            p.section("软件更新", vec![
+                update_row(),
+                row("自动检查更新", "启动时查看 GitHub 上有没有新版本。", bool_key("check_updates", cfg.check_updates), 40.0),
+            ]);
             p.finish()
         }
+    }
+}
+
+/// The "软件更新" row: what the last check found, and the button for the next step.
+fn update_row() -> Row {
+    use crate::update::{self, Status};
+    let (help, ctl): (String, Option<(&str, Box<dyn Fn()>)>) = match update::status() {
+        Status::Idle => (format!("当前版本 {}。", update::VERSION), Some(("检查更新", Box::new(|| update::check(true))))),
+        Status::Checking => ("正在检查…".into(), None),
+        Status::UpToDate => (format!("已是最新版本（{}）。", update::VERSION), Some(("再次检查", Box::new(|| update::check(true))))),
+        Status::NoRelease => ("GitHub 上还没有发布版本。".into(), Some(("再次检查", Box::new(|| update::check(true))))),
+        Status::Available { version, .. } => (
+            format!("发现新版本 {version}（当前 {}）。更新后会自动重新打开。", update::VERSION),
+            Some(("下载并安装", Box::new(update::install))),
+        ),
+        Status::NoAsset { version, page } => (
+            format!("新版本 {version} 没有适用于这台 Mac 的安装包。"),
+            Some(("在 GitHub 查看", Box::new(move || actions::open_url(&page)))),
+        ),
+        Status::Installing { version } => (format!("正在下载并安装 {version}…"), None),
+        Status::Installed { .. } => ("已安装，正在重新打开…".into(), None),
+        Status::Error(e) => (e, Some(("重试", Box::new(|| update::check(true))))),
+    };
+    let control = match ctl {
+        Some((title, f)) => button(title, f),
+        None => {
+            let spin = objc2_app_kit::NSProgressIndicator::initWithFrame(objc2_app_kit::NSProgressIndicator::alloc(mtm()), rect(0.0, 0.0, 18.0, 18.0));
+            spin.setStyle(objc2_app_kit::NSProgressIndicatorStyle::Spinning);
+            spin.setControlSize(objc2_app_kit::NSControlSize::Small);
+            unsafe { spin.startAnimation(None) };
+            into_view(spin)
+        }
+    };
+    let w = control.fittingSize().width.max(18.0);
+    row("检查更新", &help, control, w)
+}
+
+/// Shows the latest update state when the 关于 page is open.
+pub fn refresh_about() {
+    let about = CATEGORIES.len() - 1;
+    let open = SETTINGS.with(|s| s.borrow().as_ref().is_some_and(|s| s.page == about && s.window.isVisible()));
+    if open {
+        show_page(about);
     }
 }
 

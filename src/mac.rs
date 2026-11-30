@@ -475,22 +475,17 @@ const APP_ICON: &[u8] = include_bytes!("../assets/AppIcon.icns");
 
 pub const BUNDLE_ID: &str = "com.craftanything.winexplorer";
 
-/// Copies this program into ~/Applications/WinExplorer.app (a real app with its own
-/// permissions), then opens that copy and quits this one.
-pub fn install_and_relaunch() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let app = match own_bundle() {
-        Some(b) => b,
-        None => {
-            let app = crate::config::home().join("Applications/WinExplorer.app");
-            let macos = app.join("Contents/MacOS");
-            std::fs::create_dir_all(&macos).map_err(|e| e.to_string())?;
-            std::fs::create_dir_all(app.join("Contents/Resources")).map_err(|e| e.to_string())?;
-            let target = macos.join("winexplorer");
-            let _ = std::fs::remove_file(&target);
-            std::fs::copy(&exe, &target).map_err(|e| e.to_string())?;
-            let plist = format!(
-                r#"<?xml version="1.0" encoding="UTF-8"?>
+/// Writes a complete WinExplorer.app at `app` around the program `exe`.
+pub fn write_bundle(app: &Path, exe: &Path) -> Result<(), String> {
+    let macos = app.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(app.join("Contents/Resources")).map_err(|e| e.to_string())?;
+    let target = macos.join("winexplorer");
+    let _ = std::fs::remove_file(&target);
+    std::fs::copy(exe, &target).map_err(|e| e.to_string())?;
+    let version = env!("CARGO_PKG_VERSION");
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>WinExplorer</string>
@@ -499,8 +494,8 @@ pub fn install_and_relaunch() -> Result<PathBuf, String> {
 <key>CFBundleExecutable</key><string>winexplorer</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>{version}</string>
+<key>CFBundleVersion</key><string>{version}</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
@@ -511,11 +506,23 @@ pub fn install_and_relaunch() -> Result<PathBuf, String> {
 <key>NSNetworkVolumesUsageDescription</key><string>用来浏览网络共享。</string>
 </dict></plist>
 "#
-            );
-            std::fs::write(app.join("Contents/Info.plist"), plist).map_err(|e| e.to_string())?;
-            let _ = std::fs::write(app.join("Contents/Resources/AppIcon.icns"), APP_ICON);
-            // A local signature gives the app a stable identity for its permissions.
-            let _ = std::process::Command::new("codesign").args(["--force", "--deep", "-s", "-"]).arg(&app).output();
+    );
+    std::fs::write(app.join("Contents/Info.plist"), plist).map_err(|e| e.to_string())?;
+    let _ = std::fs::write(app.join("Contents/Resources/AppIcon.icns"), APP_ICON);
+    // A local signature gives the app a stable identity for its permissions.
+    let _ = std::process::Command::new("codesign").args(["--force", "--deep", "-s", "-"]).arg(app).output();
+    Ok(())
+}
+
+/// Copies this program into ~/Applications/WinExplorer.app (a real app with its own
+/// permissions), then opens that copy and quits this one.
+pub fn install_and_relaunch() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let app = match own_bundle() {
+        Some(b) => b,
+        None => {
+            let app = crate::config::home().join("Applications/WinExplorer.app");
+            write_bundle(&app, &exe)?;
             app
         }
     };

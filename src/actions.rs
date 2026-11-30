@@ -95,6 +95,7 @@ fn say(msg: &str, err: bool) {
 // Periodic work (a timer calls this a few times a second)
 
 pub fn tick() {
+    crate::update::tick();
     // Disks changed?
     let snap = g(|g| {
         let mut last = None;
@@ -283,6 +284,10 @@ pub fn take_screenshot() {
 
 pub fn open_path(p: &Path) {
     let _ = Command::new("open").arg(p).spawn();
+}
+
+pub fn open_url(url: &str) {
+    let _ = Command::new("open").arg(url).spawn();
 }
 
 pub fn reveal(p: &Path) {

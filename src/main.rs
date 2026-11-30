@@ -17,6 +17,7 @@ mod props;
 mod search;
 mod settings;
 mod thumbs;
+mod update;
 mod volumes;
 
 use std::path::PathBuf;
@@ -67,6 +68,18 @@ fn main() {
                 screenshot = args.get(i).map(PathBuf::from);
             }
             "--onboarding" => onboarding = true,
+            "--bundle" => {
+                // Packs this program into an .app (used by scripts/release.sh).
+                let out = args.get(i + 1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("WinExplorer.app"));
+                match std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| mac::write_bundle(&out, &exe)) {
+                    Ok(()) => println!("{}", out.display()),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                }
+                return;
+            }
             "--make-iconset" => {
                 let dir = args.get(i + 1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("AppIcon.iconset"));
                 let _ = NSApplication::sharedApplication(mtm());
@@ -157,6 +170,10 @@ fn main() {
             // About two seconds of drawing, then save the picture and quit.
             NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(2.5, &target, sel!(screenshot:), None, false);
         }
+    }
+    // WX_UPDATE_CHECK: run a check even in --screenshot mode (for checking the 关于 page).
+    if std::env::var("WX_UPDATE_CHECK").is_ok() || (!shot_mode && actions::g(|g| g.cfg.check_updates)) {
+        update::check(false);
     }
     if !shot_mode {
         app.activateIgnoringOtherApps(true);

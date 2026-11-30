@@ -42,6 +42,7 @@ pub struct Config {
     pub confirm_trash: bool,
     pub start_dir: String,
     pub vibrancy: bool,
+    pub check_updates: bool,
     pub bookmarks: Vec<Bookmark>,
     pub menu: Vec<MenuItem>,
 }
@@ -64,6 +65,7 @@ impl Config {
             confirm_trash: false,
             start_dir: "~".into(),
             vibrancy: true,
+            check_updates: true,
             bookmarks: vec![],
             menu: vec![],
         }
@@ -120,6 +122,7 @@ folders_first = true     # 文件夹排在前面
 confirm_trash = false    # 移到废纸篓前先确认
 start_dir = "~"          # 启动时打开的文件夹
 vibrancy = true          # 侧边栏使用系统毛玻璃效果（重启后生效）
+check_updates = true     # 启动时检查 GitHub 上的新版本
 
 # 快速访问里额外显示的书签
 # [[bookmarks]]
