@@ -1,0 +1,31 @@
+[package]
+name = "winexplorer"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "winexplorer"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+dirs = "6"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+libc = "0.2"
+plist = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-quick-look-thumbnailing = "0.3.2"
+objc2-quick-look-ui = "0.3.2"
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
