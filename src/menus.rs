@@ -215,10 +215,16 @@ fn item_menu(b: &Rc<Browser>, mc: MenuCtx) -> Mb {
 fn custom_menu(mb: &mut Mb, mc: &MenuCtx) {
     let items = actions::custom_items(mc);
     let has_terminal = g(|g| g.cfg.menu.iter().any(|m| m.action == "terminal"));
+    mb.sep();
+    let here = mc.dir.clone();
+    mb.item("在内置终端中打开", Some("rectangle.bottomthird.inset.filled"), None, move || {
+        if let Some(b) = browser::key_browser() {
+            crate::terminal::open_at(&b, here.clone());
+        }
+    });
     if items.is_empty() && has_terminal {
         return;
     }
-    mb.sep();
     if !has_terminal {
         let d = mc.dir.clone();
         mb.item("在此处打开终端", Some("apple.terminal"), None, move || actions::terminal(d.clone()));

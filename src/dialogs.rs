@@ -71,24 +71,7 @@ fn perm_string(mode: u32) -> String {
 // ---------------------------------------------------------------------------
 
 pub fn connect_server() {
-    let m = mtm();
-    let a = NSAlert::new(m);
-    a.setMessageText(&ns("连接到服务器"));
-    a.setInformativeText(&ns("挂载网络共享（和访达的“连接服务器”一样）。系统会弹出登录窗口，连接后会出现在左侧“网络”里。\n例如：smb://nas.local/home、afp://server/share、nfs://host/export、https://dav.example.com"));
-    let recent = g(|g| g.state.recent_servers.clone());
-    let combo = NSComboBox::initWithFrame(NSComboBox::alloc(m), rect(0.0, 0.0, 380.0, 26.0));
-    for s in &recent {
-        unsafe { combo.addItemWithObjectValue(&ns(s)) };
-    }
-    combo.setStringValue(&ns(recent.first().map(|s| s.as_str()).unwrap_or("smb://")));
-    combo.setPlaceholderString(Some(&ns("smb://192.168.1.10/共享")));
-    a.setAccessoryView(Some(&combo));
-    a.addButtonWithTitle(&ns("连接"));
-    a.addButtonWithTitle(&ns("取消"));
-    a.window().setInitialFirstResponder(Some(&combo));
-    if a.runModal() == FIRST {
-        actions::connect(&combo.stringValue().to_string());
-    }
+    crate::connect::open();
 }
 
 // ---------------------------------------------------------------------------

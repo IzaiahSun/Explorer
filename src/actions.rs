@@ -230,6 +230,7 @@ pub fn reload_config() {
         g.cfg = c;
         g.cfg_mtime = Config::mtime();
     });
+    crate::terminal::reload_style();
     if let Some(e) = err {
         toast_err(&e);
     }
@@ -249,6 +250,8 @@ pub fn take_screenshot() {
     let which = std::env::var("WX_SHOT_WINDOW").ok();
     let window = if which.as_deref() == Some("onboard") {
         crate::dialogs::onboarding_window()
+    } else if which.as_deref() == Some("connect") {
+        crate::connect::window()
     } else if which.as_deref() == Some("settings") {
         crate::settings::window()
     } else if which.as_deref() == Some("props") {

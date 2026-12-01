@@ -4,6 +4,7 @@
 mod actions;
 mod browser;
 mod config;
+mod connect;
 mod dialogs;
 mod fsops;
 mod grid;
@@ -16,6 +17,9 @@ mod preview;
 mod props;
 mod search;
 mod settings;
+mod sshconfig;
+mod terminal;
+mod termimport;
 mod thumbs;
 mod update;
 mod volumes;
@@ -138,8 +142,43 @@ fn main() {
     if let Ok(p) = std::env::var("WX_SPLIT") {
         browser::open_in_split(&first, Loc::Dir(PathBuf::from(p)));
     }
+    if let Ok(v) = std::env::var("WX_CONNECT") {
+        let (step, proto) = v.split_once(':').unwrap_or((v.as_str(), ""));
+        connect::open_at(step.parse().unwrap_or(0), if proto.is_empty() { None } else { Some(proto) });
+    }
     if let Some(page) = std::env::var("WX_SETTINGS").ok().and_then(|v| v.parse().ok()) {
         settings::open_page(page);
+    }
+    // For checking the built-in terminal with --screenshot: "1", or "split" for three terminals.
+    if let Ok(v) = std::env::var("WX_TERM") {
+        terminal::toggle(&first);
+        if v == "split" {
+            terminal::split_focused(true);
+            terminal::split_focused(false);
+        }
+        // "stress": many splits both ways, then closing some, as clicking the buttons would.
+        // "tabs": three tabs, the second split in two, the second one showing.
+        if v == "tabs" {
+            terminal::new_tab_focused();
+            terminal::split_focused(true);
+            terminal::new_tab_focused();
+            terminal::select_tab_focused(1);
+        }
+        if v == "stress" {
+            for vertical in [true, false, true, false, false, true] {
+                terminal::split_focused(vertical);
+            }
+            terminal::close_some(2);
+        }
+        // Grow the window after splitting, to check every terminal follows the new size.
+        if std::env::var("WX_RESIZE").is_ok() {
+            let w = &first.v().window;
+            let f = w.frame();
+            w.setFrame_display(objc2_foundation::NSRect::new(f.origin, objc2_foundation::NSSize::new(f.size.width + 300.0, f.size.height + 120.0)), true);
+        }
+        if let Ok(cmd) = std::env::var("WX_TERM_CMD") {
+            terminal::type_everywhere(&cmd);
+        }
     }
     if std::env::var("WX_TABS").is_ok() {
         browser::new_tab(&first, Loc::Dir(config::home().join("Downloads")));
@@ -245,6 +284,14 @@ fn build_main_menu(app: &NSApplication) {
                 browser::open_window(Loc::Dir(config::home()), None);
             })),
             Some(item("新建标签页", Some(sel!(newWindowForTab:)), "⌘T")),
+            Some(cb_item("内置终端", "⌃`", || {
+                if let Some(b) = browser::key_browser() {
+                    terminal::toggle(&b);
+                }
+            })),
+            Some(cb_item("新建终端选项卡", "⌃⇧`", terminal::new_tab_focused)),
+            Some(cb_item("终端：左右分屏", "", || terminal::split_focused(true))),
+            Some(cb_item("终端：上下分屏", "", || terminal::split_focused(false))),
             Some(cb_item("左右分屏 / 取消分屏", "⌘\\", || {
                 if let Some(b) = browser::key_browser() {
                     browser::toggle_split(&b);

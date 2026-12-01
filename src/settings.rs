@@ -22,16 +22,20 @@ use crate::groups::GroupBy;
 use crate::kit::{self, mtm, ns, rect};
 
 /// (title, symbol, tile colour as sRGB bytes)
-const CATEGORIES: [(&str, &str, [u8; 3]); 8] = [
+const CATEGORIES: [(&str, &str, [u8; 3]); 9] = [
     ("通用", "gearshape.fill", [142, 142, 147]),
     ("文件与显示", "eye.fill", [10, 132, 255]),
     ("终端与编辑器", "terminal.fill", [60, 60, 67]),
+    ("内置终端", "rectangle.bottomthird.inset.filled", [30, 30, 32]),
     ("右键菜单", "contextualmenu.and.cursorarrow", [175, 82, 222]),
     ("快速访问", "star.fill", [255, 149, 0]),
     ("权限", "lock.shield.fill", [52, 199, 89]),
     ("配置文件", "doc.text.fill", [100, 116, 139]),
     ("关于", "info.circle.fill", [0, 122, 255]),
 ];
+
+/// The built-in terminal's page.
+pub const TERMINAL_PAGE: usize = 3;
 
 const SIDE_W: f64 = 220.0;
 const PAGE_W: f64 = 620.0;
@@ -112,7 +116,7 @@ fn rgb(c: [u8; 3]) -> Retained<NSColor> {
 }
 
 /// A coloured tile with a white symbol, like the icons in System Settings.
-fn tile(sym: &str, color: [u8; 3], size: f64) -> Retained<NSBox> {
+pub fn tile(sym: &str, color: [u8; 3], size: f64) -> Retained<NSBox> {
     let m = mtm();
     let b = NSBox::initWithFrame(NSBox::alloc(m), rect(0.0, 0.0, size, size));
     b.setBoxType(NSBoxType::Custom);
@@ -407,6 +411,188 @@ fn refresh_page() {
 }
 
 // ---------------------------------------------------------------------------
+// The built-in terminal's page
+
+fn save_term(t: crate::config::TermConfig) {
+    if Config::set_terminal(&t).is_err() {
+        actions::toast_err("没能写入配置文件");
+    }
+    actions::reload_config();
+}
+
+fn term_cfg() -> crate::config::TermConfig {
+    g(|g| g.cfg.builtin_terminal.clone())
+}
+
+/// Installed monospaced font families (checked once; it takes a moment).
+fn mono_families() -> Vec<String> {
+    thread_local! {
+        static CACHE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+    if let Some(v) = CACHE.with(|c| c.borrow().clone()) {
+        return v;
+    }
+    let fm = objc2_app_kit::NSFontManager::sharedFontManager(mtm());
+    let mut v: Vec<String> = fm
+        .availableFontFamilies()
+        .iter()
+        .map(|f| f.to_string())
+        .filter(|f| !f.starts_with('.'))
+        .filter(|f| fm.fontWithFamily_traits_weight_size(&ns(f), objc2_app_kit::NSFontTraitMask::empty(), 5, 12.0).map(|x| x.isFixedPitch()).unwrap_or(false))
+        .collect();
+    v.sort_by_key(|f| f.to_lowercase());
+    v.dedup();
+    CACHE.with(|c| *c.borrow_mut() = Some(v.clone()));
+    v
+}
+
+/// The font family a saved name means (it may be a PostScript name from iTerm2).
+fn family_of(name: &str) -> String {
+    if name.is_empty() {
+        return String::new();
+    }
+    NSFont::fontWithName_size(&ns(name), 12.0).and_then(|f| f.familyName()).map(|f| f.to_string()).unwrap_or_else(|| name.to_string())
+}
+
+fn terminal_page() -> Retained<FlipView> {
+    let t = term_cfg();
+    let mut p = Page::new("内置终端", "窗口下方的终端（⌃` 打开，⌘D 左右分屏，⇧⌘D 上下分屏，拖动分隔线调整大小）。终端本身用的是开源的 Alacritty 终端引擎。");
+
+    // Font
+    let fams = mono_families();
+    let current = family_of(&t.font_family);
+    let mut names: Vec<String> = vec!["系统等宽字体（SF Mono）".into()];
+    names.extend(fams.iter().cloned());
+    if !current.is_empty() && !fams.contains(&current) {
+        names.push(current.clone());
+    }
+    let sel = if current.is_empty() { 0 } else { names.iter().position(|n| *n == current).unwrap_or(0) };
+    let name_refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+    let names2 = names.clone();
+    let font_pop = popup(&name_refs, sel, move |i| {
+        let mut t = term_cfg();
+        t.font_family = if i == 0 { String::new() } else { names2[i].clone() };
+        save_term(t);
+        refresh_page();
+    });
+    let mut sizes: Vec<f64> = (9..=24).map(|x| x as f64).collect();
+    if !sizes.iter().any(|x| (*x - t.font_size).abs() < 0.01) {
+        sizes.push(t.font_size);
+        sizes.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    }
+    let size_names: Vec<String> = sizes.iter().map(|x| if x.fract() == 0.0 { format!("{x:.0} 点") } else { format!("{x} 点") }).collect();
+    let size_refs: Vec<&str> = size_names.iter().map(|s| s.as_str()).collect();
+    let size_sel = sizes.iter().position(|x| (*x - t.font_size).abs() < 0.01).unwrap_or(0);
+    let size_pop = popup(&size_refs, size_sel, move |i| {
+        let mut t = term_cfg();
+        t.font_size = sizes[i];
+        save_term(t);
+        refresh_page();
+    });
+    let heights = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5];
+    let lh_names: Vec<String> = heights.iter().map(|h| format!("{h:.1} 倍")).collect();
+    let lh_refs: Vec<&str> = lh_names.iter().map(|s| s.as_str()).collect();
+    let lh_sel = heights.iter().position(|h| (*h - t.line_height).abs() < 0.05).unwrap_or(0);
+    let lh_pop = popup(&lh_refs, lh_sel, move |i| {
+        let mut t = term_cfg();
+        t.line_height = heights[i];
+        save_term(t);
+    });
+    p.section("字体", vec![row("字体", "列出的是这台 Mac 上装的等宽字体。", font_pop, 260.0), row("字号", "", size_pop, 160.0), row("行高", "", lh_pop, 160.0)]);
+    let tabs_pop = popup(&["右侧竖排（像 VS Code）", "顶部横排"], if t.tabs == "top" { 1 } else { 0 }, |i| {
+        let mut t = term_cfg();
+        t.tabs = if i == 1 { "top".into() } else { "right".into() };
+        save_term(t);
+    });
+    p.section("选项卡", vec![row("选项卡位置", "右侧竖排在有两个以上选项卡时显示，每个选项卡一行。", tabs_pop, 220.0)]);
+
+    // Colours: a preview of what the terminal looks like now
+    let (fg, bg, ansi, font) = crate::terminal::preview();
+    let holder = NSView::initWithFrame(NSView::alloc(mtm()), rect(0.0, 0.0, 520.0, 74.0));
+    let sample = NSTextField::labelWithString(&ns("  user@mac ~ % ls --color   中文 ✓"), mtm());
+    sample.setFont(Some(&font));
+    sample.setTextColor(Some(&fg));
+    sample.setDrawsBackground(true);
+    sample.setBackgroundColor(Some(&bg));
+    sample.setFrame(rect(0.0, 36.0, 532.0, 30.0));
+    holder.addSubview(&sample);
+    for (i, c) in ansi.iter().enumerate() {
+        let b = NSBox::initWithFrame(NSBox::alloc(mtm()), rect(i as f64 * 33.0, 4.0, 28.0, 22.0));
+        b.setBoxType(NSBoxType::Custom);
+        b.setCornerRadius(4.0);
+        b.setBorderWidth(1.0);
+        b.setBorderColor(&NSColor::separatorColor());
+        b.setFillColor(c);
+        b.setTitlePosition(objc2_app_kit::NSTitlePosition::NoTitle);
+        holder.addSubview(&b);
+    }
+    let source = if t.imported_from.is_empty() {
+        if t.background.is_empty() { "跟随系统浅色 / 深色".to_string() } else { "自定义".to_string() }
+    } else {
+        format!("从 {} 导入", t.imported_from)
+    };
+    p.section("配色", vec![info_row("当前配色", &source), full_row(into_view(holder), 90.0)]);
+
+    // Import from other terminals
+    let mut rows = vec![];
+    for src in crate::termimport::Source::ALL {
+        let found = src.path();
+        let help = found.as_ref().map(|p| config::tilde(p)).unwrap_or_else(|| "这台 Mac 上没有找到它的配置文件".into());
+        let b = kit::button("导入字体和配色", move || match src.import(&term_cfg()) {
+            Ok(t) => {
+                let font = if t.font_family.is_empty() { "系统等宽字体".to_string() } else { family_of(&t.font_family) };
+                save_term(t.clone());
+                actions::toast(&format!("已从 {} 导入：{font} {} 点", src.name(), t.font_size));
+                refresh_page();
+            }
+            Err(e) => actions::toast_err(&e),
+        });
+        b.setEnabled(found.is_some());
+        rows.push(row(src.name(), &help, into_view(b), 150.0));
+    }
+    p.section("从其他终端导入", rows);
+
+    // Behaviour
+    let shell = NSTextField::initWithFrame(NSTextField::alloc(mtm()), rect(0.0, 0.0, 220.0, 24.0));
+    shell.setStringValue(&ns(&t.shell));
+    shell.setPlaceholderString(Some(&ns("默认：你的登录 Shell")));
+    let sc = shell.clone();
+    kit::on_action(&shell, move || {
+        let mut t = term_cfg();
+        t.shell = sc.stringValue().to_string().trim().to_string();
+        save_term(t);
+    });
+    let meta = switch(t.option_as_meta, |on| {
+        let mut t = term_cfg();
+        t.option_as_meta = on;
+        save_term(t);
+    });
+    p.section(
+        "行为",
+        vec![
+            row("Shell", "新开的终端生效，例如 /bin/zsh 或 /opt/homebrew/bin/fish。", into_view(shell), 220.0),
+            row("Option 键当作 Meta", "打开后 Option+字母 发送 Esc+字母（shell 里的 Alt 快捷键）；关掉可以用 Option 输入特殊字符。", meta, 40.0),
+        ],
+    );
+    let (bs, bw) = buttons(vec![
+        (
+            "恢复默认字体和配色",
+            Box::new(|| {
+                let old = term_cfg();
+                let mut t = crate::config::TermConfig::default();
+                t.shell = old.shell;
+                t.option_as_meta = old.option_as_meta;
+                save_term(t);
+                refresh_page();
+            }),
+        ),
+        ("编辑配置文件", Box::new(crate::dialogs::open_config)),
+    ]);
+    p.section("", vec![row("", "这些设置保存在配置文件的 [builtin_terminal] 一节里。", bs, bw)]);
+    p.finish()
+}
+
+// ---------------------------------------------------------------------------
 // The pages
 
 fn build(page: usize) -> Retained<FlipView> {
@@ -505,7 +691,8 @@ fn build(page: usize) -> Retained<FlipView> {
             );
             p.finish()
         }
-        3 => {
+        3 => terminal_page(),
+        4 => {
             let mut p = Page::new("右键菜单", "自定义的右键菜单项写在配置文件里，保存后立即生效。");
             let mut rows: Vec<Row> = cfg
                 .menu
@@ -547,7 +734,7 @@ fn build(page: usize) -> Retained<FlipView> {
             );
             p.finish()
         }
-        4 => {
+        5 => {
             let mut p = Page::new("快速访问", "左边栏“快速访问”里，系统文件夹下面的这些位置。");
             let pinned = g(|g| g.state.pinned.clone());
             let mut rows: Vec<Row> = pinned
@@ -584,7 +771,7 @@ fn build(page: usize) -> Retained<FlipView> {
             p.section("书签", bm);
             p.finish()
         }
-        5 => {
+        6 => {
             let mut p = Page::new("权限", "macOS 把权限给“启动这个程序的 App”。想让 WinExplorer 自己拥有权限，把它安装到“应用程序”里再打开。");
             let fda = crate::mac::has_full_disk_access();
             let who = crate::mac::launching_app().map(|(n, _)| n).unwrap_or_else(|| "WinExplorer".into());
@@ -606,7 +793,7 @@ fn build(page: usize) -> Retained<FlipView> {
             p.section("", vec![row("", "安装后在系统设置里给 WinExplorer 打开“完全磁盘访问”。", bs, bw)]);
             p.finish()
         }
-        6 => {
+        7 => {
             let mut p = Page::new("配置文件", "所有设置都保存在一个 TOML 文本文件里，可以直接编辑、备份或同步到别的 Mac。");
             let path = config::config_path();
             let (bs, bw) = buttons(vec![

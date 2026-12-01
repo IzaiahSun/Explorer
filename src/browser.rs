@@ -700,7 +700,10 @@ define_class!(
 
     unsafe impl NSWindowDelegate for Delegate {
         #[unsafe(method(windowWillClose:))]
-        fn window_will_close(&self, _n: &NSNotification) {
+        fn window_will_close(&self, n: &NSNotification) {
+            if let Some(w) = n.object().and_then(|o| o.downcast::<NSWindow>().ok()) {
+                crate::terminal::window_closed(&w);
+            }
             let id = self.ivars().id;
             let k = browser(id).and_then(|b| b.v.get().map(|v| win_key(&v.window)));
             let panes = WINDOWS.with(|ws| {
@@ -1201,7 +1204,9 @@ pub fn open_window(loc: Loc, tab_of: Option<&Rc<Browser>>) -> Rc<Browser> {
     let hidden_b = kit::icon_button("eye", "隐藏项目", "显示 / 隐藏隐藏的文件 (⇧⌘.)", actions::toggle_hidden);
     stack.addView_inGravity(&hidden_b, NSStackViewGravity::Leading);
     stack.addView_inGravity(&separator(), NSStackViewGravity::Leading);
-    let term = kit::icon_button("apple.terminal", "终端", "在此处打开默认终端", move || with_active(bid, |b| actions::terminal(tool_dir(b))));
+    let term = kit::icon_button("apple.terminal", "终端", "显示 / 收起窗口里的终端 (⌃`)。右键菜单里的“在此处打开终端”打开外部终端 App。", move || {
+        with_active(bid, crate::terminal::toggle)
+    });
     stack.addView_inGravity(&term, NSStackViewGravity::Leading);
     let editor_name = g(|g| crate::menus::short_app(&g.cfg.editor));
     let ed = kit::icon_button("chevron.left.forwardslash.chevron.right", &editor_name, "用代码编辑器打开", move || {
@@ -1269,7 +1274,13 @@ pub fn open_window(loc: Loc, tab_of: Option<&Rc<Browser>>) -> Rc<Browser> {
     let side_vc = NSViewController::new(m);
     side_vc.setView(&side_scroll);
     let main_vc = NSViewController::new(m);
-    main_vc.setView(&panes);
+    // Files above, the built-in terminal panel below (when shown).
+    let outer = objc2_app_kit::NSSplitView::initWithFrame(objc2_app_kit::NSSplitView::alloc(m), rect(0.0, 0.0, w - 220.0, h));
+    outer.setVertical(false);
+    outer.setDividerStyle(objc2_app_kit::NSSplitViewDividerStyle::Thin);
+    outer.addSubview(&panes);
+    main_vc.setView(&outer);
+    crate::terminal::attach(&window, &outer);
     let side_item = NSSplitViewItem::sidebarWithViewController(&side_vc);
     side_item.setMinimumThickness(170.0);
     side_item.setMaximumThickness(420.0);

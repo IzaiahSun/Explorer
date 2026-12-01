@@ -45,6 +45,53 @@ pub struct Config {
     pub check_updates: bool,
     pub bookmarks: Vec<Bookmark>,
     pub menu: Vec<MenuItem>,
+    /// The terminal panel inside the window.
+    pub builtin_terminal: TermConfig,
+}
+
+/// Look and behaviour of the built-in terminal ([builtin_terminal] in config.toml).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TermConfig {
+    /// Font family or PostScript name; empty = the system monospaced font (SF Mono).
+    pub font_family: String,
+    pub font_size: f64,
+    /// Line height as a multiple of the font's (1.0 = as designed).
+    pub line_height: f64,
+    /// Program to run; empty = your login shell.
+    pub shell: String,
+    /// The Option key sends Esc+key (like "Esc+" in iTerm2), for Alt shortcuts in the shell.
+    pub option_as_meta: bool,
+    /// Colours as #rrggbb; empty = follow the system's light/dark look.
+    pub foreground: String,
+    pub background: String,
+    pub cursor: String,
+    pub selection: String,
+    /// The 16 ANSI colours (black, red, green, yellow, blue, magenta, cyan, white, then bright).
+    pub palette: Vec<String>,
+    /// Where the font and colours came from ("kitty", "iTerm2", "Ghostty"), for showing in Settings.
+    pub imported_from: String,
+    /// Where the tabs go: "right" (a column, like VS Code) or "top".
+    pub tabs: String,
+}
+
+impl Default for TermConfig {
+    fn default() -> Self {
+        TermConfig {
+            font_family: String::new(),
+            font_size: 13.0,
+            line_height: 1.0,
+            shell: String::new(),
+            option_as_meta: true,
+            foreground: String::new(),
+            background: String::new(),
+            cursor: String::new(),
+            selection: String::new(),
+            palette: vec![],
+            imported_from: String::new(),
+            tabs: "right".into(),
+        }
+    }
 }
 
 impl Default for Config {
@@ -68,6 +115,7 @@ impl Config {
             check_updates: true,
             bookmarks: vec![],
             menu: vec![],
+            builtin_terminal: TermConfig::default(),
         }
     }
 }
@@ -248,6 +296,42 @@ impl Config {
         std::fs::write(p, out)
     }
 
+    /// Writes the [builtin_terminal] table, replacing the one already in the file (other text is kept).
+    pub fn set_terminal(t: &TermConfig) -> std::io::Result<()> {
+        let p = config_path();
+        if !p.exists() {
+            Self::write_template("Terminal", "Visual Studio Code", false)?;
+        }
+        let text = std::fs::read_to_string(&p)?;
+        let body = toml::to_string(t).map_err(std::io::Error::other)?;
+        let mut out = String::new();
+        let mut skipping = false;
+        let mut written = false;
+        for line in text.lines() {
+            let tl = line.trim_start();
+            if tl.starts_with("[builtin_terminal]") {
+                skipping = true;
+                written = true;
+                out.push_str("[builtin_terminal]\n");
+                out.push_str(&body);
+                continue;
+            }
+            if skipping && tl.starts_with('[') {
+                skipping = false;
+                out.push('\n');
+            }
+            if !skipping {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if !written {
+            out.push_str("\n# ---------------- 内置终端 ----------------\n# 也可以在“设置 › 内置终端”里改，或从 kitty / iTerm2 / Ghostty 导入。\n[builtin_terminal]\n");
+            out.push_str(&body);
+        }
+        std::fs::write(p, out)
+    }
+
     pub fn mtime() -> Option<std::time::SystemTime> {
         std::fs::metadata(config_path()).and_then(|m| m.modified()).ok()
     }
@@ -325,11 +409,34 @@ pub fn tilde(p: &Path) -> String {
 
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct SavedServer {
+    /// "smb", "ftp" or "sftp".
+    pub proto: String,
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub user: String,
+    pub name: String,
+    /// Guest (SMB) or anonymous (FTP).
+    pub anonymous: bool,
+    /// SFTP with a key file instead of a password.
+    pub key_file: String,
+    /// SFTP through a Host entry of ~/.ssh/config (ssh picks keys, agent, ProxyJump).
+    pub ssh_config: bool,
+    /// WebDAV over plain http:// instead of https://.
+    pub plain_http: bool,    /// The Host alias in ~/.ssh/config (with `ssh_config`); `host` holds its HostName.
+    pub ssh_alias: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct State {
     pub onboarding_done: bool,
     pub recent_servers: Vec<String>,
+    /// Network storage the person chose to remember (passwords live in the keychain).
+    pub servers: Vec<SavedServer>,
     pub pinned: Vec<String>,
     pub view_icons: bool,
     pub view_mode: String,
