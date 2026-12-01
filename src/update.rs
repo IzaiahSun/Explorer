@@ -106,7 +106,9 @@ fn latest() -> Result<Status, String> {
     let body = match curl(&["-H", "Accept: application/vnd.github+json", &url]) {
         Ok(b) => b,
         Err(e) if e == "404" => return Ok(Status::NoRelease),
-        Err(e) => return Err(format!("检查更新失败：{e}")),
+        // The API allows 60 anonymous requests an hour per IP address, which a shared
+        // network (campus, office) uses up quickly: fall back to the release web pages.
+        Err(e) => return latest_from_web().map_err(|_| format!("检查更新失败：{e}")),
     };
     let r: Release = serde_json::from_slice(&body).map_err(|e| format!("无法读取发布信息：{e}"))?;
     if r.draft || r.prerelease {
@@ -120,6 +122,36 @@ fn latest() -> Result<Status, String> {
         Some(a) => Status::Available { version, url: a.browser_download_url.clone(), page: r.html_url },
         None => Status::NoAsset { version, page: r.html_url },
     })
+}
+
+/// Without the API: github.com/<repo>/releases/latest redirects to the newest release's
+/// tag page, and release.sh names the zip predictably, so its URL can be built and checked.
+fn latest_from_web() -> Result<Status, String> {
+    let latest = format!("https://github.com/{REPO}/releases/latest");
+    // curl follows the redirect; the address it ends up at names the tag.
+    let out = curl(&["-o", "/dev/null", "-w", "%{url_effective}", &latest])?;
+    let page = String::from_utf8_lossy(&out).trim().to_string();
+    let Some(tag) = page.rsplit_once("/releases/tag/").map(|(_, t)| t.to_string()) else {
+        return Ok(Status::NoRelease);
+    };
+    let version = tag.trim_start_matches(['v', 'V']).to_string();
+    if !newer(&version, VERSION) {
+        return Ok(Status::UpToDate);
+    }
+    let base = format!("https://github.com/{REPO}/releases/download/{tag}");
+    for name in zip_names(&version) {
+        let url = format!("{base}/{name}");
+        if curl(&["-I", "-o", "/dev/null", &url]).is_ok() {
+            return Ok(Status::Available { version, url, page: page.to_string() });
+        }
+    }
+    Ok(Status::NoAsset { version, page: page.to_string() })
+}
+
+/// The zip names scripts/release.sh would give a version, for this Mac first.
+fn zip_names(version: &str) -> Vec<String> {
+    let arch = if std::env::consts::ARCH == "aarch64" { "aarch64" } else { "x86_64" };
+    [arch, "universal"].iter().map(|a| format!("WinExplorer-{version}-macos-{a}.zip")).collect()
 }
 
 /// Compares dotted versions numerically ("0.10.0" > "0.9.3").
@@ -285,6 +317,15 @@ mod tests {
         assert!(pick_asset(&list).unwrap().name.contains(want));
         assert_eq!(pick_asset(&[a("WinExplorer-universal.zip")]).unwrap().name, "WinExplorer-universal.zip");
         assert!(pick_asset(&[a("src.tar.gz")]).is_none());
+    }
+
+    /// Asks github.com directly (not the API), as when the API's rate limit is used up.
+    #[test]
+    #[ignore]
+    fn finds_release_without_api() {
+        let s = latest_from_web().unwrap();
+        println!("{s:?}");
+        assert!(matches!(s, Status::UpToDate | Status::Available { .. }));
     }
 
     /// Installs a locally built zip (scripts/release.sh --dry-run) into WX_UPDATE_TARGET.
